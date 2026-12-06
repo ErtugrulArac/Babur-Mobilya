@@ -224,6 +224,8 @@ function DetailSection({ detail }: { detail: typeof DETAILS[number] }) {
             <img
               src={detail.img}
               alt={detail.title}
+              loading="lazy"
+              decoding="async"
               style={{
                 width: "100%",
                 height: "clamp(280px,40vw,460px)",

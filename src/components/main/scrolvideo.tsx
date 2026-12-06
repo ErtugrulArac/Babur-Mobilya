@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence, useMotionValue, useSpring, useTransform } from "framer-motion";
 import { ArrowRight } from "lucide-react";
+import { createFrameSequence, canvasDpr, drawCover, type FrameSequence } from "@/lib/frame-sequence";
 
 const TOTAL_FRAMES = 169;
 const SCROLL_HEIGHT = "350vh";
@@ -15,8 +16,10 @@ function frameUrl(i: number, mobile: boolean) {
 export default function ScrolVideo() {
   const canvasRef       = useRef<HTMLCanvasElement>(null);
   const sectionRef      = useRef<HTMLDivElement>(null);
-  const framesRef       = useRef<HTMLImageElement[]>([]);
+  const seqRef          = useRef<FrameSequence | null>(null);
   const currentFrameRef = useRef(0);
+  const drawnFrameRef   = useRef(-1);
+  const redrawRef       = useRef<(() => void) | null>(null);
   const rafRef          = useRef<number | null>(null);
 
   const [revealDone, setRevealDone]         = useState(false);
@@ -52,20 +55,22 @@ export default function ScrolVideo() {
   useEffect(() => {
     const mobile = window.innerWidth < 768;
     setIsMobile(mobile);
-    const images: HTMLImageElement[] = new Array(TOTAL_FRAMES);
-    let loaded = 0;
-    const onLoad = () => { loaded++; if (loaded === 1) setFramesReady(true); };
-    for (let i = 1; i <= TOTAL_FRAMES; i++) {
-      const img = new Image();
-      img.src = frameUrl(i, mobile);
-      img.onload = onLoad;
-      images[i - 1] = img;
-    }
-    framesRef.current = images;
+    const urls = Array.from({ length: TOTAL_FRAMES }, (_, i) => frameUrl(i + 1, mobile));
+    const seq = createFrameSequence(urls, {
+      concurrency: mobile ? 4 : 6,
+      onFirstFrame: () => setFramesReady(true),
+      onFrame: (idx) => {
+        // Yeni gelen kare, ekrandakinden hedefe daha yakınsa yeniden çiz
+        const cur = currentFrameRef.current;
+        if (Math.abs(idx - cur) < Math.abs(drawnFrameRef.current - cur)) redrawRef.current?.();
+      },
+    });
+    seqRef.current = seq;
+    seq.start();
     const onResize = () => setIsMobile(window.innerWidth < 768);
     window.addEventListener("resize", onResize);
     return () => {
-      images.forEach((img) => { img.onload = null; });
+      seq.destroy();
       window.removeEventListener("resize", onResize);
     };
   }, []);
@@ -84,48 +89,67 @@ export default function ScrolVideo() {
     if (!canvas) return;
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
 
     const drawFrame = (index: number) => {
-      const img = framesRef.current[index];
-      if (!img?.complete || !img.naturalWidth) return;
-      const { width: cw, height: ch } = canvas;
-      const s = Math.max(cw / img.naturalWidth, ch / img.naturalHeight);
-      ctx.drawImage(img, (cw - img.naturalWidth * s) / 2, (ch - img.naturalHeight * s) / 2,
-        img.naturalWidth * s, img.naturalHeight * s);
+      const seq = seqRef.current;
+      const img = seq?.frames[index] ?? seq?.nearest(index);
+      if (!img) return;
+      drawCover(ctx, canvas, img);
+      drawnFrameRef.current = seq?.frames.indexOf(img) ?? index;
     };
 
+    const scheduleDraw = () => {
+      if (rafRef.current) return;
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        drawFrame(currentFrameRef.current);
+      });
+    };
+    redrawRef.current = scheduleDraw;
+
+    let lastW = 0, lastH = 0;
     const resize = () => {
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width        = window.innerWidth  * dpr;
-      canvas.height       = window.innerHeight * dpr;
-      canvas.style.width  = window.innerWidth  + "px";
-      canvas.style.height = window.innerHeight + "px";
+      const w = window.innerWidth, h = window.innerHeight;
+      if (w === lastW && h === lastH) return;
+      lastW = w; lastH = h;
+      const dpr = canvasDpr(w < 768);
+      canvas.width        = Math.round(w * dpr);
+      canvas.height       = Math.round(h * dpr);
+      canvas.style.width  = w + "px";
+      canvas.style.height = h + "px";
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
       drawFrame(currentFrameRef.current);
     };
 
+    let lastProgress = -1;
     const onScroll = () => {
       if (!sectionRef.current) return;
       const rect  = sectionRef.current.getBoundingClientRect();
+      // Bölüm tamamen ekran dışındaysa hiçbir şey yapma
+      if (rect.bottom < 0 && lastProgress === 1) return;
       const total = sectionRef.current.offsetHeight - window.innerHeight;
       const progress   = Math.min(Math.max(-rect.top / total, 0), 1);
+      if (progress === lastProgress) return;
+      lastProgress = progress;
       scrollProg.set(progress);
       const frameIndex = Math.floor(progress * (TOTAL_FRAMES - 1));
       if (frameIndex !== currentFrameRef.current) {
         currentFrameRef.current = frameIndex;
-        if (rafRef.current) cancelAnimationFrame(rafRef.current);
-        rafRef.current = requestAnimationFrame(() => drawFrame(frameIndex));
+        scheduleDraw();
       }
     };
 
     resize();
+    onScroll();
     window.addEventListener("resize", resize);
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      redrawRef.current = null;
       window.removeEventListener("resize", resize);
       window.removeEventListener("scroll", onScroll);
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
     };
   }, [framesReady]);
 

@@ -42,6 +42,28 @@ const ScrollExpandMedia = ({
 
   const sectionRef    = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<number>(0);
+  const videoRef      = useRef<HTMLVideoElement | null>(null);
+  // Video yalnızca bölüme yaklaşınca yüklenir, ekran dışındayken durur
+  const [nearView, setNearView] = useState(false);
+  const [inView, setInView]     = useState(false);
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || !('IntersectionObserver' in window)) { setNearView(true); setInView(true); return; }
+    const near = new IntersectionObserver(([e]) => {
+      if (e?.isIntersecting) { setNearView(true); near.disconnect(); }
+    }, { rootMargin: '150% 0px 150% 0px' });
+    const vis = new IntersectionObserver(([e]) => setInView(!!e?.isIntersecting));
+    near.observe(el);
+    vis.observe(el);
+    return () => { near.disconnect(); vis.disconnect(); };
+  }, []);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !nearView) return;
+    if (inView) { v.play().catch(() => {}); } else { v.pause(); }
+  }, [inView, nearView]);
 
   // Orijinal: mediaType değişince sıfırla
   useEffect(() => {
@@ -114,11 +136,15 @@ const ScrollExpandMedia = ({
       }
     };
 
-    window.addEventListener('wheel',      handleWheel      as unknown as EventListener, { passive: false });
-    window.addEventListener('scroll',     handleScroll     as EventListener);
-    window.addEventListener('touchstart', handleTouchStart as unknown as EventListener, { passive: false });
-    window.addEventListener('touchmove',  handleTouchMove  as unknown as EventListener, { passive: false });
-    window.addEventListener('touchend',   handleTouchEnd   as EventListener);
+    window.addEventListener('scroll',     handleScroll     as EventListener, { passive: true });
+    // Kaydırmayı engelleyebilen (passive:false) dinleyiciler yalnızca bölüm
+    // ekrandayken eklenir; aksi halde tüm sayfada dokunmatik kaydırma yavaşlar.
+    if (inView) {
+      window.addEventListener('wheel',      handleWheel      as unknown as EventListener, { passive: false });
+      window.addEventListener('touchstart', handleTouchStart as unknown as EventListener, { passive: true });
+      window.addEventListener('touchmove',  handleTouchMove  as unknown as EventListener, { passive: false });
+      window.addEventListener('touchend',   handleTouchEnd   as EventListener, { passive: true });
+    }
 
     return () => {
       window.removeEventListener('wheel',      handleWheel      as unknown as EventListener);
@@ -127,7 +153,7 @@ const ScrollExpandMedia = ({
       window.removeEventListener('touchmove',  handleTouchMove  as unknown as EventListener);
       window.removeEventListener('touchend',   handleTouchEnd   as EventListener);
     };
-  }, [scrollProgress, mediaFullyExpanded]);
+  }, [scrollProgress, mediaFullyExpanded, inView]);
 
   useEffect(() => {
     const check = () => setIsMobileState(window.innerWidth < 768);
@@ -158,7 +184,7 @@ const ScrollExpandMedia = ({
             <Image src={activeBg} alt="Background" width={1920} height={1080}
               className="w-screen h-screen"
               style={{ objectFit: 'cover', objectPosition: 'center' }}
-              priority
+              sizes="100vw"
             />
             <div className="absolute inset-0 bg-black/10" />
           </motion.div>
@@ -185,7 +211,7 @@ const ScrollExpandMedia = ({
                     </div>
                   ) : (
                     <div className="relative w-full h-full pointer-events-none">
-                      <video src={activeSrc} poster={activePoster} autoPlay muted loop playsInline preload="auto"
+                      <video ref={videoRef} src={nearView ? activeSrc : undefined} poster={activePoster} autoPlay muted loop playsInline preload={nearView ? 'auto' : 'none'}
                         className="w-full h-full object-cover rounded-xl" controls={false} disablePictureInPicture disableRemotePlayback />
                       <motion.div className="absolute inset-0 bg-black/30 rounded-xl"
                         initial={{ opacity: 0.7 }} animate={{ opacity: 0.5 - scrollProgress * 0.3 }} transition={{ duration: 0.2 }} />

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Cormorant_Garamond, Poppins, DM_Serif_Display } from "next/font/google";
 import "./globals.css";
 import LoadingScreen from "@/components/loading-screen/loading-screen";
 import PageTransition from "@/components/page-transition/page-transition";
@@ -14,6 +14,32 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+// Eskiden globals.css içinde render-engelleyici Google Fonts @import ile yükleniyordu.
+// next/font ile kendi sunucumuzdan, ön yüklemeli ve layout-shift'siz servis ediliyor.
+const cormorant = Cormorant_Garamond({
+  variable: "--font-cormorant-nf",
+  subsets: ["latin", "latin-ext"],
+  weight: ["300", "400", "500", "600"],
+  style: ["normal", "italic"],
+  display: "swap",
+  preload: false,
+});
+
+const poppins = Poppins({
+  variable: "--font-poppins-nf",
+  subsets: ["latin", "latin-ext"],
+  weight: ["300", "400", "500", "600", "700"],
+  display: "swap",
+});
+
+const dmSerif = DM_Serif_Display({
+  variable: "--font-display-nf",
+  subsets: ["latin", "latin-ext"],
+  weight: "400",
+  style: ["normal", "italic"],
+  display: "swap",
+  preload: false,
+});
 
 export const metadata: Metadata = {
   title: "Babur Mobilya",
@@ -22,7 +48,6 @@ export const metadata: Metadata = {
     icon: [
       { url: "/favicon/favicon.ico", rel: "shortcut icon" },
       { url: "/favicon/favicon-96x96.png", sizes: "96x96", type: "image/png" },
-      { url: "/favicon/favicon.svg", type: "image/svg+xml" },
     ],
     apple: { url: "/favicon/apple-touch-icon.png", sizes: "180x180" },
   },
@@ -37,7 +62,7 @@ export default function RootLayout({
   return (
     <html
       lang="tr"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${cormorant.variable} ${poppins.variable} ${dmSerif.variable} h-full antialiased`}
       suppressHydrationWarning
     >
       <body className="min-h-full flex flex-col" suppressHydrationWarning>

@@ -29,11 +29,18 @@ export default function Navbar() {
 			});
 			setLightBg(found);
 		};
+		// Scroll olaylarını kare başına bir ölçüme indir (layout thrash'i önler)
+		let raf = 0;
+		const onScroll = () => {
+			if (raf) return;
+			raf = requestAnimationFrame(() => { raf = 0; check(); });
+		};
 		check();
-		window.addEventListener('scroll', check, { passive: true });
+		window.addEventListener('scroll', onScroll, { passive: true });
 		window.addEventListener('navbar-check', check);
 		return () => {
-			window.removeEventListener('scroll', check);
+			if (raf) cancelAnimationFrame(raf);
+			window.removeEventListener('scroll', onScroll);
 			window.removeEventListener('navbar-check', check);
 		};
 	}, []);

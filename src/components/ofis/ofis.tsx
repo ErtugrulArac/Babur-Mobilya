@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence, useMotionValue, useSpring } from "framer-motion";
 import { ArrowUpRight, Armchair, BarChart2, Layers, Sparkles, ShieldCheck, Truck, Wrench, Leaf } from "lucide-react";
+import { createFrameSequence, canvasDpr, drawCover, type FrameSequence } from "@/lib/frame-sequence";
 
 const TOTAL_FRAMES_DESKTOP = 193;
 const TOTAL_FRAMES_MOBILE  = 192;
@@ -39,8 +40,11 @@ function getPhase(p: number): 0 | 1 | 2 | 3 {
 export default function Ofis() {
   const canvasRef       = useRef<HTMLCanvasElement>(null);
   const sectionRef      = useRef<HTMLDivElement>(null);
-  const framesRef       = useRef<HTMLImageElement[]>([]);
+  const seqRef          = useRef<FrameSequence | null>(null);
+  const totalFramesRef  = useRef(TOTAL_FRAMES_DESKTOP);
   const currentFrameRef = useRef(0);
+  const drawnFrameRef   = useRef(-1);
+  const redrawRef       = useRef<(() => void) | null>(null);
   const rafRef          = useRef<number | null>(null);
 
   const [framesReady, setFramesReady] = useState(false);
@@ -70,21 +74,34 @@ export default function Ofis() {
     setIsMobile(mobile);
 
     const totalFrames = mobile ? TOTAL_FRAMES_MOBILE : TOTAL_FRAMES_DESKTOP;
-    const images: HTMLImageElement[] = new Array(totalFrames);
-    let loaded = 0;
-    const onLoad = () => { loaded++; if (loaded === 1) setFramesReady(true); };
-    for (let i = 1; i <= totalFrames; i++) {
-      const img = new Image();
-      img.src = frameUrl(i, mobile);
-      img.onload = onLoad;
-      images[i - 1] = img;
+    totalFramesRef.current = totalFrames;
+    const urls = Array.from({ length: totalFrames }, (_, i) => frameUrl(i + 1, mobile));
+    const seq = createFrameSequence(urls, {
+      concurrency: mobile ? 4 : 6,
+      onFirstFrame: () => setFramesReady(true),
+      onFrame: (idx) => {
+        const cur = currentFrameRef.current;
+        if (Math.abs(idx - cur) < Math.abs(drawnFrameRef.current - cur)) redrawRef.current?.();
+      },
+    });
+    seqRef.current = seq;
+
+    // Kareleri sayfa açılışında değil, bölüme yaklaşınca indir
+    let io: IntersectionObserver | null = null;
+    if (sectionRef.current && "IntersectionObserver" in window) {
+      io = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting)) { seq.start(); io?.disconnect(); }
+      }, { rootMargin: "150% 0px 150% 0px" });
+      io.observe(sectionRef.current);
+    } else {
+      seq.start();
     }
-    framesRef.current = images;
 
     const onResize = () => setIsMobile(window.innerWidth < 768);
     window.addEventListener("resize", onResize);
     return () => {
-      images.forEach((img) => { img.onload = null; });
+      io?.disconnect();
+      seq.destroy();
       window.removeEventListener("resize", onResize);
     };
   }, []);
@@ -96,37 +113,49 @@ export default function Ofis() {
     if (!canvas) return;
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
 
-    const totalFrames = framesRef.current.length;
+    const totalFrames = totalFramesRef.current;
 
     const drawFrame = (index: number) => {
-      const img = framesRef.current[index];
-      if (!img?.complete || !img.naturalWidth) return;
-      const { width: cw, height: ch } = canvas;
-      const s = Math.max(cw / img.naturalWidth, ch / img.naturalHeight);
-      ctx.drawImage(img,
-        (cw - img.naturalWidth * s) / 2,
-        (ch - img.naturalHeight * s) / 2,
-        img.naturalWidth * s,
-        img.naturalHeight * s);
+      const seq = seqRef.current;
+      const img = seq?.frames[index] ?? seq?.nearest(index);
+      if (!img) return;
+      drawCover(ctx, canvas, img);
+      drawnFrameRef.current = seq?.frames.indexOf(img) ?? index;
     };
 
+    const scheduleDraw = () => {
+      if (rafRef.current) return;
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        drawFrame(currentFrameRef.current);
+      });
+    };
+    redrawRef.current = scheduleDraw;
+
+    let lastW = 0, lastH = 0;
     const resize = () => {
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width        = window.innerWidth  * dpr;
-      canvas.height       = window.innerHeight * dpr;
-      canvas.style.width  = window.innerWidth  + "px";
-      canvas.style.height = window.innerHeight + "px";
+      const w = window.innerWidth, h = window.innerHeight;
+      if (w === lastW && h === lastH) return;
+      lastW = w; lastH = h;
+      const dpr = canvasDpr(w < 768);
+      canvas.width        = Math.round(w * dpr);
+      canvas.height       = Math.round(h * dpr);
+      canvas.style.width  = w + "px";
+      canvas.style.height = h + "px";
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
       drawFrame(currentFrameRef.current);
     };
 
+    let lastProgress = -1;
     const onScroll = () => {
       if (!sectionRef.current) return;
       const rect  = sectionRef.current.getBoundingClientRect();
       const total = sectionRef.current.offsetHeight - window.innerHeight;
       const progress = Math.min(Math.max(-rect.top / total, 0), 1);
+      if (progress === lastProgress) return;
+      lastProgress = progress;
 
       const newPhase = getPhase(progress);
       if (newPhase !== pendingPhaseRef.current) {
@@ -138,18 +167,20 @@ export default function Ofis() {
       const idx = Math.floor(progress * (totalFrames - 1));
       if (idx !== currentFrameRef.current) {
         currentFrameRef.current = idx;
-        if (rafRef.current) cancelAnimationFrame(rafRef.current);
-        rafRef.current = requestAnimationFrame(() => drawFrame(idx));
+        scheduleDraw();
       }
     };
 
     resize();
+    onScroll();
     window.addEventListener("resize", resize);
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      redrawRef.current = null;
       window.removeEventListener("resize", resize);
       window.removeEventListener("scroll", onScroll);
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
       if (phaseTimerRef.current) clearTimeout(phaseTimerRef.current);
     };
   }, [framesReady]);

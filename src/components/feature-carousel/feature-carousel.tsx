@@ -150,6 +150,7 @@ const StepImage = forwardRef<HTMLImageElement, StepImageProps>(
       ref={ref}
       src={src}
       alt={alt}
+      decoding="async"
       className={className}
       style={{ position: "absolute", userSelect: "none", maxWidth: "unset", ...style }}
     />

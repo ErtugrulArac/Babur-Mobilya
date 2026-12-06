@@ -121,6 +121,8 @@ const TestimonialCard: React.FC<TestimonialCardProps> = ({
 
       <img
         src={testimonial.imgSrc}
+        loading="lazy"
+        decoding="async"
         alt={testimonial.by.split(',')[0]}
         className="mb-4 h-12 w-10 object-cover object-top"
         style={{ boxShadow: "3px 3px 0px rgba(0,0,0,0.3)" }}
